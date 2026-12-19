@@ -1,6 +1,6 @@
 # pandas and pyarrow in CIB Mango Tree: use, weight, and a version without them
 
-Generated 2026-12-18 by `audit/run_study.sh`. Every number and listing below comes from the
+Generated 2026-12-19 by `audit/run_study.sh`. Every number and listing below comes from the
 scripts in this folder; the last section says how to regenerate it.
 
 | | Ref | Commit | Python | Platform |
@@ -346,4 +346,6 @@ STUDY_BUNDLE=1 audit/run_study.sh upstream/main build/drop-pyarrow refactor/time
 | `run_demo.py` | Runs the analyzer on the demo data and fingerprints the results (section 5). |
 | `measure_sizes.py` | Measures installed distributions and the packaged app (section 2). |
 | `run_study.sh` | Runs all of the above on both versions. |
-| `render_study.py` | Writes this file from `data/`. |
+| `STUDY.qmd` | This document's source: the prose, and where each number goes. |
+| `study_data.py` | Computes those numbers and listings from `data/` and the versions themselves. |
+| `vendor/miniqmd.py` | Renders `STUDY.qmd` to this file without Jupyter. `quarto render STUDY.qmd --to gfm` also works. |

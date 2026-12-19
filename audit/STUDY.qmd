@@ -1,0 +1,295 @@
+---
+format: gfm
+jupyter: python3
+from: markdown-smart
+execute:
+  echo: false
+---
+
+```{python}
+#| tags: [parameters]
+before = "upstream/main"
+after = "build/drop-pyarrow"
+also = ""
+```
+
+```{python}
+import datetime
+
+from study_data import PACKAGES, counted, is_test, mb, package_functions, short
+import study_data
+
+s = study_data.collect(before, after, also)
+run = s.run
+```
+
+# pandas and pyarrow in CIB Mango Tree: use, weight, and a version without them
+
+Generated `{python} datetime.date.today().isoformat()` by `audit/run_study.sh`. Every number and listing below comes from the
+scripts in this folder; the last section says how to regenerate it.
+
+```{python}
+#| output: asis
+print("| | Ref | Commit | Python | Platform |")
+print("| --- | --- | --- | --- | --- |")
+for side in ("before", "after"):
+    info = run[side]
+    print(f"| {side.capitalize()} | `{info['ref']}` | `{info['commit']}` | {info['python']} | {info['platform']} |")
+```
+
+```{python}
+#| output: asis
+if s.link:
+    print(f"The After version as a diff against upstream: {s.link}")
+```
+
+## 1. What the project declares
+
+`pyproject.toml`, Before to After:
+
+```{python}
+#| output: asis
+print("```diff")
+print("\n".join(s.pyproject_changes or ["(no change)"]))
+print("```")
+```
+
+```{python}
+#| output: asis
+for package in PACKAGES:
+    locked = s.locked[package]
+    if locked:
+        names = ", ".join(f"`{name}`" for name, _ in locked[1]) or "none"
+        print(f"- Locked packages in Before that require `{package}`: {names}")
+```
+
+## 2. What they weigh
+
+1 MB = 1,048,576 bytes. "Zipped" is the size after zip (deflate) compression, which is what a download costs.
+
+### Installed in the environment
+
+Distributions installed for Before and not for After (`uv sync --locked` in each):
+
+```{python}
+#| output: asis
+print("| Distribution | Version | Installed MB | Zipped MB |")
+print("| --- | --- | ---: | ---: |")
+total = packed = 0
+for name in s.gone:
+    item = s.installed["before"][name]
+    total += item["bytes"]
+    packed += item["deflated"]
+    print(f"| {name} | {item['version']} | {mb(item['bytes'])} | {mb(item['deflated'])} |")
+print(f"| **Total** | | **{mb(total)}** | **{mb(packed)}** |")
+```
+
+Distributions installed for After and not for Before: `{python} ", ".join(s.new) or "none"`.
+
+All installed distributions: `{python} mb(s.whole["before"])` MB before, `{python} mb(s.whole["after"])` MB after.
+
+### In the packaged app
+
+```{python}
+#| output: asis
+bundles = s.bundles
+if not all(bundles.values()):
+    print("Not measured in this run (`STUDY_BUNDLE=1` builds and measures it).")
+else:
+    print(f"`pyinstaller pyinstaller.spec` on each version ({run['before']['platform']}). Other platforms were not built.")
+    print()
+    print("| | Before MB | After MB | Saved MB |")
+    print("| --- | ---: | ---: | ---: |")
+    rows = (
+        ("Unpacked", "bytes"),
+        ("Zipped with `zip -r` (how `build_gui.yml` zips the Linux app)", "deflated_following_links"),
+        ("Zipped with `zip -r -y` (symlinks kept as links)", "deflated"),
+    )
+    for label, key in rows:
+        b, a = bundles["before"][key], bundles["after"][key]
+        print(f"| {label} | {mb(b)} | {mb(a)} | {mb(b - a)} |")
+    print()
+    print(f"The app contains {bundles['before']['symlinks']} symlinks before and "
+          f"{bundles['after']['symlinks']} after. `zip -r` without `-y` stores a full copy of each link's target,")
+    print("so that row counts those files twice; the other rows count them once.")
+    print()
+    print("Entries of the app's `_internal` folder that shrank or disappeared (1 MB or more):")
+    print()
+    print("| Entry | Before MB | After MB |")
+    print("| --- | ---: | ---: |")
+    for name, b, a in s.shrunk:
+        print(f"| `{name}` | {mb(b)} | {mb(a) if a else 'absent'} |")
+```
+
+## 3. Where the code names them
+
+From `find_package_use.py`: imports, uses of imported names, and calls that load a package
+without importing it (`to_pandas()`, `from_pandas()`, `to_arrow()`, `from_arrow()`, `use_pyarrow=`).
+
+```{python}
+#| output: asis
+print("| Version | Commit | pandas | pyarrow |")
+print("| --- | --- | --- | --- |")
+for ref in s.refs:
+    cells = []
+    for package in PACKAGES:
+        found = s.scans[ref][package]
+        count = found["code_lines"]
+        cells.append(f"{count} lines in {len(found['code_files'])} files" if count else "0")
+    print(f"| `{ref}` | `{s.commits[ref]}` | {cells[0]} | {cells[1]} |")
+```
+
+```{python}
+#| output: asis
+# Under real Quarto the <summary> text lands on its own line inside the fold-out: layout only,
+# the one known difference between the two renderers here (kept by the maintainer, 2026-12-19).
+for label, ref in (("Before", s.before), ("After", s.after)):
+    print(f"<details><summary>Every line, {label} (<code>{ref}</code>)</summary>")
+    print()
+    print("\n".join(s.listings[ref]))
+    print("</details>")
+    print()
+```
+
+## 4. Where their objects go while the code runs
+
+`find_package_use.py` cannot list method calls on an object once it exists (`df.groupby(...)` names
+no package). `trace_package_objects.py` covers that: it ran each version's test suite and `run_demo.py`
+(the time-coordination analyzer on `assets/demo_data/demo_data.csv`) and recorded every project function
+that had a pandas or pyarrow object as an argument, local or return value, and every project line that
+called into either package.
+
+```{python}
+#| output: asis
+functions = s.functions
+print("| | Before | After |")
+print("| --- | --- | --- |")
+print(f"| Test suite | {run['before']['tests_summary']} | {run['after']['tests_summary']} |")
+print(
+    f"| Project functions that ran | {len(functions['before'])} in {len({p for p, _ in functions['before']})} files "
+    f"| {len(functions['after'])} in {len({p for p, _ in functions['after']})} files |"
+)
+for package in PACKAGES:
+    cells = [counted(package_functions(s, package, side)) for side in ("before", "after")]
+    print(f"| Functions that held or called into {package} | {cells[0]} | {cells[1]} |")
+```
+
+```{python}
+#| output: asis
+for package in PACKAGES:
+    keys = package_functions(s, package)
+    code_keys = [key for key in keys if not is_test(key[0])]
+    test_keys = [key for key in keys if is_test(key[0])]
+    files = sorted({path for path, _ in code_keys})
+    print(f"### {package}: {len(code_keys)} non-test functions in {len(files)} files (Before)")
+    print()
+    if not code_keys:
+        print("None.")
+        print()
+        continue
+    print("| File | Function | Objects present | Lines calling into it | In After |")
+    print("| --- | --- | --- | --- | --- |")
+    for path, function in code_keys:
+        kinds = sorted(s.held["before"].get((package, path, function), ()))
+        shown = "; ".join(kinds[:3]) + (" ..." if len(kinds) > 3 else "")
+        lines = ", ".join(str(n) for n in sorted(s.calls["before"].get((package, path, function), ())))
+        if path not in s.after_files:
+            status = "file removed"
+        elif (path, function) in functions["after"]:
+            status = "ran"
+        else:
+            status = "did not run or was removed"
+        print(f"| `{short(path)}` | `{function}` | {shown or '-'} | {lines or '-'} | {status} |")
+    print()
+    untouched = [path for path in files if path not in s.changed_files]
+    print(f"- Files above that After changes: {len(files) - len(untouched)} of {len(files)}.")
+    if untouched:
+        print(f"- **Not changed by After:** {', '.join(f'`{p}`' for p in untouched)}")
+    print(f"- Test functions that held or called into {package}: {len(test_keys)}.")
+    print()
+```
+
+## 5. Does After do the same work
+
+```{python}
+importable = ", ".join(
+    f"{name} {'yes' if run['after']['importable'][name] else 'no'}" for name in ("pandas", "pyarrow", "polars")
+)
+```
+
+- Importable in After's environment: `{python} importable`.
+- Test suite, Before: `{python} run["before"]["tests_summary"]` (exit `{python} run["before"]["tests_exit"]`).
+- Test suite, After: `{python} run["after"]["tests_summary"]` (exit `{python} run["after"]["tests_exit"]`).
+
+### Analyzer results on the demo data
+
+`run_demo.py` on each version. "Exact" compares rows as written; "normalized" compares them sorted,
+with numbers rounded to 12 significant digits.
+
+```{python}
+#| output: asis
+tables = s.tables
+print("| Table | Rows before | Rows after | Exact | Normalized |")
+print("| --- | ---: | ---: | --- | --- |")
+for name in sorted(set(tables["before"]) | set(tables["after"])):
+    b, a = tables["before"].get(name), tables["after"].get(name)
+    if not (a and b):
+        print(f"| {name} | {b['rows'] if b else 'missing'} | {a['rows'] if a else 'missing'} | - | - |")
+        continue
+    exact = "same" if a["exact"] == b["exact"] else "**differs**"
+    normalized = "same" if a["normalized"] == b["normalized"] else "**differs**"
+    print(f"| {name} | {b['rows']} | {a['rows']} | {exact} | {normalized} |")
+```
+
+### Lines After changes, and whether anything ran them
+
+Non-test Python files that differ between the two versions. A line counts as run if the test suite or
+`run_demo.py` executed it on After.
+
+```{python}
+#| output: asis
+print("| File | Changed executable lines | Run | Not run |")
+print("| --- | ---: | ---: | ---: |")
+for path, todo, missed in s.coverage:
+    print(f"| `{short(path)}` | {todo} | {todo - missed} | {missed} |")
+```
+
+```{python}
+#| output: asis
+if s.not_run:
+    print("Changed lines nothing ran:")
+    print()
+    print("```")
+    for path, line, text in s.not_run:
+        print(f"{short(path)}:{line}  {text[:100]}")
+    print("```")
+```
+
+## 6. What these checks cannot see
+
+- Code outside this repository that calls these functions with pandas or pyarrow objects.
+- Code paths that neither the test suite nor `run_demo.py` reaches. The tracer only sees what runs.
+- The app driven by hand in its real window.
+- Other operating systems: everything above ran on the platform named at the top.
+- An import built from a computed string, and objects created and dropped within one statement by
+  package code that is not written in Python.
+
+## 7. Regenerating this document
+
+```{python}
+#| output: asis
+print("```bash")
+print(f"STUDY_BUNDLE=1 audit/run_study.sh {' '.join([s.before, s.after, *s.also])}")
+print("```")
+```
+
+| File | What it does |
+| --- | --- |
+| `find_package_use.py` | Lists where a version of the code names a package (section 3). |
+| `trace_package_objects.py` | Records where a package's objects are present at run time (section 4). |
+| `run_demo.py` | Runs the analyzer on the demo data and fingerprints the results (section 5). |
+| `measure_sizes.py` | Measures installed distributions and the packaged app (section 2). |
+| `run_study.sh` | Runs all of the above on both versions. |
+| `STUDY.qmd` | This document's source: the prose, and where each number goes. |
+| `study_data.py` | Computes those numbers and listings from `data/` and the versions themselves. |
+| `vendor/miniqmd.py` | Renders `STUDY.qmd` to this file without Jupyter. `quarto render STUDY.qmd --to gfm` also works. |

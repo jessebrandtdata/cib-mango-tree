@@ -84,7 +84,7 @@ EOF
   git -C "$repo" worktree remove --force "$tree"
 done
 
-python3 "$here/render_study.py" --repo "$repo" --data "$data" \
-  --before "$before_ref" --after "$after_ref" ${extra_refs[@]+--also "${extra_refs[@]}"} > "$here/STUDY.md"
+python3 "$here/vendor/miniqmd.py" render "$here/STUDY.qmd" -o "$here/STUDY.md" --strict \
+  -P "before:$before_ref" -P "after:$after_ref" ${extra_refs[@]+-P "also:${extra_refs[*]}"}
 [ -n "${STUDY_WORK:-}" ] || rm -r "$work"
 echo "wrote $here/STUDY.md"

@@ -1,6 +1,5 @@
-import pyarrow.parquet as pq
+import polars as pl
 
 
-def parquet_row_count(filename: str):
-    with pq.ParquetFile(filename) as pf:
-        return pf.metadata.num_rows
+def parquet_row_count(filename: str) -> int:
+    return pl.scan_parquet(filename).select(pl.len()).collect().item()

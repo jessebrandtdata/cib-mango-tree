@@ -135,3 +135,53 @@ def test_export_primary_output_as_csv(storage: Storage, tmp_path: Path) -> None:
         "Count": [1, 2],
         "Label": ["x", "y"],
     }
+
+
+def test_export_in_chunks_splits_rows_in_order(
+    storage: Storage, tmp_path: Path
+) -> None:
+    project = storage.init_project(
+        display_name="Chunk Host",
+        input_temp_file=str(_temp_input_parquet(tmp_path / "input.parquet")),
+    )
+    analysis = storage.init_analysis(
+        project.id,
+        "Chunked export",
+        "example",
+        column_mapping={},
+        param_values={},
+    )
+
+    output_id = "summary"
+    parquet_path = Path(storage.get_primary_output_parquet_path(analysis, output_id))
+    parquet_path.parent.mkdir(parents=True, exist_ok=True)
+    # Several row groups, none aligned with the chunk size.
+    pl.DataFrame({"count": list(range(10))}).write_parquet(
+        parquet_path, row_group_size=3
+    )
+    spec = AnalyzerOutput(
+        id=output_id,
+        name="Summary",
+        columns=[OutputColumn(name="count", data_type="integer")],
+    )
+
+    export = storage.export_project_primary_output(
+        analysis,
+        output_id,
+        extension="csv",
+        spec=spec,
+        export_chunk_size=4,
+    )
+    progress = []
+    with pytest.raises(StopIteration) as finished:
+        while True:
+            progress.append(next(export))
+
+    assert progress == [0, 1 / 3, 2 / 3]
+    pattern = finished.value.value
+    assert pattern.endswith("_[*].csv")
+    chunks = [
+        pl.read_csv(pattern.replace("[*]", str(i)))["count"].to_list() for i in range(3)
+    ]
+    assert chunks == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9]]
+    assert not Path(pattern.replace("[*]", "3")).exists()

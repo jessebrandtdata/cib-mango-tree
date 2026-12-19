@@ -3,7 +3,6 @@
 # This file tells PyInstaller how to bundle your application
 from PyInstaller.building.api import EXE, PYZ
 from PyInstaller.building.build_main import Analysis, COLLECT, BUNDLE
-from PyInstaller.utils.hooks import collect_all
 import sys
 import os
 import site
@@ -24,22 +23,23 @@ for site_path in site.getsitepackages():
 if site_packages_path is None:
   raise RuntimeError("The site-packages directory could not be found. Please setup the python envrionment correctly and try again...")
 
-# PyQt6 is loaded dynamically by pywebview; force collection on Linux so Qt
-# platform plugins (xcb) and WebEngine land in the onedir bundle.
+# PyQt6 is loaded dynamically by pywebview (through qtpy), so PyInstaller cannot
+# see the imports. Name the Qt modules pywebview's Qt backend uses; PyInstaller's
+# own PyQt6 hooks then collect what each one needs (the xcb platform plugin,
+# QtWebEngineProcess, WebEngine resources and locales). Collecting all of PyQt6
+# instead also ships Qt Quick 3D, Designer, Multimedia, PDF and the rest.
 extra_binaries = []
 extra_datas = []
 extra_hiddenimports = []
 linux_runtime_hooks = []
 if sys.platform.startswith("linux"):
-    pkg_datas, pkg_binaries, pkg_hiddenimports = collect_all("PyQt6")
-    extra_datas += pkg_datas
-    extra_binaries += pkg_binaries
-    extra_hiddenimports += pkg_hiddenimports
     extra_hiddenimports += [
         "PyQt6",
         "PyQt6.QtCore",
         "PyQt6.QtGui",
         "PyQt6.QtWidgets",
+        "PyQt6.QtNetwork",
+        "PyQt6.QtWebChannel",
         "PyQt6.QtWebEngineCore",
         "PyQt6.QtWebEngineWidgets",
         "qtpy",

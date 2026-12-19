@@ -154,9 +154,9 @@ Output is under `dist/` (`cibmangotree.app`, `cibmangotree.exe`, or a Linux bina
 
 ## Troubleshooting
 
-### Dependency install fails (often PyArrow)
+### Dependency install fails
 
-Use **Python 3.12.x**. Other Python versions commonly break wheels such as PyArrow. Recreate the environment with 3.12 and run `uv sync --group dev` again.
+Use **Python 3.12.x**. Other Python versions commonly break prebuilt wheels. Recreate the environment with 3.12 and run `uv sync --group dev` again.
 
 ### `cibmt: command not found`
 

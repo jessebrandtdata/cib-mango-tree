@@ -16,5 +16,5 @@ CIB Mango Tree relies on the following packages and data science tooling from th
 | Domain | Technologies |
 |----------|--------------|
 | Core | Python 3.12, Polars, Pydantic, NiceGUI (GUI), ECharts |
-| Data | PyArrow, Parquet files, TinyDB |
+| Data | Parquet files, TinyDB |
 | Dev Tools | Black, isort, pytest, PyInstaller |

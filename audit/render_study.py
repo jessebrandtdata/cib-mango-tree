@@ -1,7 +1,7 @@
 """Write STUDY.md from the data `run_study.sh` collected. Prints to stdout.
 
 Every number in the document comes from a file under `audit/data/` or from the
-two trees themselves; nothing is typed in by hand.
+two versions themselves; nothing is typed in by hand.
 """
 
 import argparse
@@ -90,7 +90,7 @@ def main():
     out = []
     add = out.append
 
-    add("# pandas and pyarrow in CIB Mango Tree: use, weight, and a tree without them")
+    add("# pandas and pyarrow in CIB Mango Tree: use, weight, and a version without them")
     add("")
     add(
         f"Generated {datetime.date.today().isoformat()} by `audit/run_study.sh`. Every number and listing below comes from the"
@@ -105,7 +105,7 @@ def main():
     add("")
     link = compare_link(repo, args.after)
     if link:
-        add(f"The After tree as a diff against upstream: {link}")
+        add(f"The After version as a diff against upstream: {link}")
         add("")
 
     # ---------------------------------------------------------------- declared
@@ -169,7 +169,7 @@ def main():
         add("")
         if all(bundles.values()):
             add(
-                f"`pyinstaller pyinstaller.spec` on each tree ({run['before']['platform']}). Other platforms were not built."
+                f"`pyinstaller pyinstaller.spec` on each version ({run['before']['platform']}). Other platforms were not built."
             )
             add("")
             add("| | Before MB | After MB | Saved MB |")
@@ -212,7 +212,7 @@ def main():
         add("From `find_package_use.py`: imports, uses of imported names, and calls that load a package")
         add("without importing it (`to_pandas()`, `from_pandas()`, `to_arrow()`, `from_arrow()`, `use_pyarrow=`).")
         add("")
-        add("| Tree | Commit | pandas | pyarrow |")
+        add("| Version | Commit | pandas | pyarrow |")
         add("| --- | --- | --- | --- |")
         for ref in refs:
             cells = []
@@ -236,7 +236,7 @@ def main():
     add("## 4. Where their objects go while the code runs")
     add("")
     add("`find_package_use.py` cannot list method calls on an object once it exists (`df.groupby(...)` names")
-    add("no package). `trace_package_objects.py` covers that: it ran each tree's test suite and `run_demo.py`")
+    add("no package). `trace_package_objects.py` covers that: it ran each version's test suite and `run_demo.py`")
     add("(the time-coordination analyzer on `assets/demo_data/demo_data.csv`) and recorded every project function")
     add("that had a pandas or pyarrow object as an argument, local or return value, and every project line that")
     add("called into either package.")
@@ -321,7 +321,7 @@ def main():
     add("")
     add("### Analyzer results on the demo data")
     add("")
-    add('`run_demo.py` on each tree. "Exact" compares rows as written; "normalized" compares them sorted,')
+    add('`run_demo.py` on each version. "Exact" compares rows as written; "normalized" compares them sorted,')
     add("with numbers rounded to 12 significant digits.")
     add("")
     tables = {side: load(data, f"{side}-demo-tables.json") for side in ("before", "after")}
@@ -339,7 +339,7 @@ def main():
 
     add("### Lines After changes, and whether anything ran them")
     add("")
-    add("Non-test Python files that differ between the trees. A line counts as run if the test suite or")
+    add("Non-test Python files that differ between the two versions. A line counts as run if the test suite or")
     add("`run_demo.py` executed it on After.")
     add("")
     add("| File | Changed executable lines | Run | Not run |")
@@ -391,11 +391,11 @@ def main():
     add("")
     add("| File | What it does |")
     add("| --- | --- |")
-    add("| `find_package_use.py` | Lists where a tree names a package (section 3). |")
+    add("| `find_package_use.py` | Lists where a version of the code names a package (section 3). |")
     add("| `trace_package_objects.py` | Records where a package's objects are present at run time (section 4). |")
     add("| `run_demo.py` | Runs the analyzer on the demo data and fingerprints the results (section 5). |")
     add("| `measure_sizes.py` | Measures installed distributions and the packaged app (section 2). |")
-    add("| `run_study.sh` | Runs all of the above on both trees. |")
+    add("| `run_study.sh` | Runs all of the above on both versions. |")
     add("| `render_study.py` | Writes this file from `data/`. |")
     print("\n".join(out).rstrip())
 

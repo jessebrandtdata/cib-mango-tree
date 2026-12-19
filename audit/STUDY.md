@@ -1,4 +1,4 @@
-# pandas and pyarrow in CIB Mango Tree: use, weight, and a tree without them
+# pandas and pyarrow in CIB Mango Tree: use, weight, and a version without them
 
 Generated 2026-12-18 by `audit/run_study.sh`. Every number and listing below comes from the
 scripts in this folder; the last section says how to regenerate it.
@@ -8,7 +8,7 @@ scripts in this folder; the last section says how to regenerate it.
 | Before | `upstream/main` | `105459c` | 3.12.10 | Linux x86_64 |
 | After | `build/drop-pyarrow` | `0b43c8c` | 3.12.10 | Linux x86_64 |
 
-The After tree as a diff against upstream: https://github.com/civictechdc/cib-mango-tree/compare/main...jessebrandtdata:cib-mango-tree:build/drop-pyarrow
+The After version as a diff against upstream: https://github.com/civictechdc/cib-mango-tree/compare/main...jessebrandtdata:cib-mango-tree:build/drop-pyarrow
 
 ## 1. What the project declares
 
@@ -44,7 +44,7 @@ All installed distributions: 1,165.8 MB before, 973.3 MB after.
 
 ### In the packaged app
 
-`pyinstaller pyinstaller.spec` on each tree (Linux x86_64). Other platforms were not built.
+`pyinstaller pyinstaller.spec` on each version (Linux x86_64). Other platforms were not built.
 
 | | Before MB | After MB | Saved MB |
 | --- | ---: | ---: | ---: |
@@ -67,7 +67,7 @@ Entries of the app's `_internal` folder that shrank or disappeared (1 MB or more
 From `find_package_use.py`: imports, uses of imported names, and calls that load a package
 without importing it (`to_pandas()`, `from_pandas()`, `to_arrow()`, `from_arrow()`, `use_pyarrow=`).
 
-| Tree | Commit | pandas | pyarrow |
+| Version | Commit | pandas | pyarrow |
 | --- | --- | --- | --- |
 | `upstream/main` | `105459c` | 16 lines in 5 files | 19 lines in 6 files |
 | `refactor/time-coordination-polars` | `26eeef1` | 0 | 15 lines in 3 files |
@@ -230,7 +230,7 @@ without importing it (`to_pandas()`, `from_pandas()`, `to_arrow()`, `from_arrow(
 ## 4. Where their objects go while the code runs
 
 `find_package_use.py` cannot list method calls on an object once it exists (`df.groupby(...)` names
-no package). `trace_package_objects.py` covers that: it ran each tree's test suite and `run_demo.py`
+no package). `trace_package_objects.py` covers that: it ran each version's test suite and `run_demo.py`
 (the time-coordination analyzer on `assets/demo_data/demo_data.csv`) and recorded every project function
 that had a pandas or pyarrow object as an argument, local or return value, and every project line that
 called into either package.
@@ -283,7 +283,7 @@ called into either package.
 
 ### Analyzer results on the demo data
 
-`run_demo.py` on each tree. "Exact" compares rows as written; "normalized" compares them sorted,
+`run_demo.py` on each version. "Exact" compares rows as written; "normalized" compares them sorted,
 with numbers rounded to 12 significant digits.
 
 | Table | Rows before | Rows after | Exact | Normalized |
@@ -303,7 +303,7 @@ with numbers rounded to 12 significant digits.
 
 ### Lines After changes, and whether anything ran them
 
-Non-test Python files that differ between the trees. A line counts as run if the test suite or
+Non-test Python files that differ between the two versions. A line counts as run if the test suite or
 `run_demo.py` executed it on After.
 
 | File | Changed executable lines | Run | Not run |
@@ -341,9 +341,9 @@ STUDY_BUNDLE=1 audit/run_study.sh upstream/main build/drop-pyarrow refactor/time
 
 | File | What it does |
 | --- | --- |
-| `find_package_use.py` | Lists where a tree names a package (section 3). |
+| `find_package_use.py` | Lists where a version of the code names a package (section 3). |
 | `trace_package_objects.py` | Records where a package's objects are present at run time (section 4). |
 | `run_demo.py` | Runs the analyzer on the demo data and fingerprints the results (section 5). |
 | `measure_sizes.py` | Measures installed distributions and the packaged app (section 2). |
-| `run_study.sh` | Runs all of the above on both trees. |
+| `run_study.sh` | Runs all of the above on both versions. |
 | `render_study.py` | Writes this file from `data/`. |

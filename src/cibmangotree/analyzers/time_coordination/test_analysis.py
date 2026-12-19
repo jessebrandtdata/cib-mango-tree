@@ -180,3 +180,19 @@ def test_prepare_dataframe_keeps_input_order_for_tied_timestamps():
     )
     prepared = analysis.prepare_dataframe(df, "timestamp", "user_id", "message_text")
     assert prepared.df["user_id"].to_list() == ["c", "a", "b"]
+
+
+def test_prepare_dataframe_from_datetime_reports_progress():
+    class Progress:
+        value = 0.0
+
+    df = pl.DataFrame(
+        {
+            "user": ["a", "b"],
+            "timestamp": [datetime(2024, 1, 1, 0, 0), datetime(2024, 1, 1, 0, 1)],
+            "text": ["x", "y"],
+        }
+    )
+    progress = Progress()
+    analysis.prepare_dataframe(df, "timestamp", "user", "text", progress=progress)
+    assert progress.value == 1.0

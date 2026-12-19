@@ -1,0 +1,1 @@
+{"ref": "upstream/main", "commit": "105459c", "tests_exit": 0, "tests_summary": "318 passed, 6 skipped in 44.04s", "importable": {"pandas": true, "pyarrow": true, "polars": true}, "python": "3.12.10", "platform": "Linux x86_64"}

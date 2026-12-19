@@ -95,18 +95,12 @@ def python_uses(source, package):
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id in bound_names:
             found.add((node.lineno, "use"))
-        elif isinstance(node, ast.Attribute) and node.attr in BRIDGE_METHODS.get(
-            package, ()
-        ):
+        elif isinstance(node, ast.Attribute) and node.attr in BRIDGE_METHODS.get(package, ()):
             found.add((node.lineno, "bridge"))
-        elif isinstance(node, ast.keyword) and node.arg in BRIDGE_KEYWORDS.get(
-            package, ()
-        ):
+        elif isinstance(node, ast.keyword) and node.arg in BRIDGE_KEYWORDS.get(package, ()):
             found.add((node.lineno, "bridge"))
     imports = {line for line, kind in found if kind == "import"}
-    return sorted(
-        (line, kind) for line, kind in found if kind == "import" or line not in imports
-    )
+    return sorted((line, kind) for line, kind in found if kind == "import" or line not in imports)
 
 
 def declared_in_pyproject(root, package):
@@ -115,11 +109,7 @@ def declared_in_pyproject(root, package):
         return []
     pattern = re.compile(rf"""["']{re.escape(package)}(?![\w-])""", re.IGNORECASE)
     lines = path.read_text(encoding="utf-8").splitlines()
-    return [
-        (number, line.strip())
-        for number, line in enumerate(lines, 1)
-        if pattern.search(line)
-    ]
+    return [(number, line.strip()) for number, line in enumerate(lines, 1) if pattern.search(line)]
 
 
 def locked_dependents(root, package):
@@ -142,28 +132,9 @@ def locked_dependents(root, package):
     return locked, sorted(dependents)
 
 
-def report(root, package):
-    out = [f"## {package}", ""]
-
-    out += ["### Declared", ""]
-    declared = declared_in_pyproject(root, package)
-    for number, line in declared:
-        out.append(f"- `pyproject.toml:{number}`  `{line}`")
-    if not declared:
-        out.append("- not named in `pyproject.toml`")
-    locked = locked_dependents(root, package)
-    if locked is None:
-        out.append("- no `uv.lock` found")
-    else:
-        in_lock, dependents = locked
-        out.append(f"- in `uv.lock`: {'yes' if in_lock else 'no'}")
-        for name, reason in dependents:
-            out.append(f"- required by locked package `{name}` ({reason})")
-        if in_lock and not dependents:
-            out.append("- no locked package requires it")
-    out.append("")
-
-    code_lines = 0
+def scan(root, package):
+    """Everything found for one package, as plain data."""
+    root = Path(root)
     code_files = []
     other_files = []
     mention = re.compile(rf"(?<![\w-]){re.escape(package)}(?![\w-])", re.IGNORECASE)
@@ -174,25 +145,46 @@ def report(root, package):
             uses = python_uses(source, package)
             if uses:
                 lines = source.splitlines()
-                code_files.append(
-                    (relative, [(n, kind, lines[n - 1].strip()) for n, kind in uses])
-                )
-                code_lines += len(uses)
+                code_files.append((relative, [(n, kind, lines[n - 1].strip()) for n, kind in uses]))
         elif path.suffix in TEXT_SUFFIXES and path.name != "pyproject.toml":
             try:
                 text = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 continue
-            hits = [
-                (n, line.strip())
-                for n, line in enumerate(text.splitlines(), 1)
-                if mention.search(line)
-            ]
+            hits = [(n, line.strip()) for n, line in enumerate(text.splitlines(), 1) if mention.search(line)]
             if hits:
                 other_files.append((relative, hits))
+    return {
+        "declared": declared_in_pyproject(root, package),
+        "locked": locked_dependents(root, package),
+        "code_files": code_files,
+        "code_lines": sum(len(uses) for _, uses in code_files),
+        "other_files": other_files,
+    }
 
-    out += [f"### Python code: {code_lines} lines in {len(code_files)} files", ""]
-    for relative, uses in code_files:
+
+def report(root, package, heading="##"):
+    found = scan(root, package)
+    out = [f"{heading} {package}", ""]
+
+    out += [f"{heading}# Declared", ""]
+    for number, line in found["declared"]:
+        out.append(f"- `pyproject.toml:{number}`  `{line}`")
+    if not found["declared"]:
+        out.append("- not named in `pyproject.toml`")
+    if found["locked"] is None:
+        out.append("- no `uv.lock` found")
+    else:
+        in_lock, dependents = found["locked"]
+        out.append(f"- in `uv.lock`: {'yes' if in_lock else 'no'}")
+        for name, reason in dependents:
+            out.append(f"- required by locked package `{name}` ({reason})")
+        if in_lock and not dependents:
+            out.append("- no locked package requires it")
+    out.append("")
+
+    out += [f"{heading}# Python code: {found['code_lines']} lines in {len(found['code_files'])} files", ""]
+    for relative, uses in found["code_files"]:
         out.append(f"**{relative}** ({len(uses)})")
         out.append("")
         out.append("```")
@@ -201,27 +193,20 @@ def report(root, package):
         out.append("```")
         out.append("")
 
-    total_mentions = sum(len(hits) for _, hits in other_files)
-    out += [
-        f"### Other files: {total_mentions} mentions in {len(other_files)} files",
-        "",
-    ]
-    for relative, hits in other_files:
-        numbers = ", ".join(str(n) for n, _ in hits[:12]) + (
-            ", ..." if len(hits) > 12 else ""
-        )
+    total_mentions = sum(len(hits) for _, hits in found["other_files"])
+    out += [f"{heading}# Other files: {total_mentions} mentions in {len(found['other_files'])} files", ""]
+    for relative, hits in found["other_files"]:
+        numbers = ", ".join(str(n) for n, _ in hits[:12]) + (", ..." if len(hits) > 12 else "")
         out.append(f"- `{relative}` lines {numbers}")
     out.append("")
-    return out, code_lines
+    return out, found
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("packages", nargs="+", help="import names, e.g. pandas pyarrow")
     parser.add_argument("--root", default=".", type=Path, help="source tree to read")
-    parser.add_argument(
-        "--label", default="", help="text for the report title, e.g. a commit"
-    )
+    parser.add_argument("--label", default="", help="text for the report title, e.g. a commit")
     args = parser.parse_args()
 
     root = args.root.resolve()

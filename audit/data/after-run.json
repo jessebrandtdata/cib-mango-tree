@@ -1,0 +1,1 @@
+{"ref": "build/drop-pyarrow", "commit": "0b43c8c", "tests_exit": 0, "tests_summary": "334 passed, 6 skipped in 35.47s", "importable": {"pandas": false, "pyarrow": false, "polars": true}, "python": "3.12.10", "platform": "Linux x86_64"}

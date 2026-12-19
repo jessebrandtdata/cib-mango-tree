@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from cibmangotree.analyzers.time_coordination.graph_utils import (
@@ -43,7 +43,7 @@ def test_read_csv_adds_relative_timestamps_and_sorts(sample_prepared):
     assert len(csv_df) == 6
     assert len(time_data) == 6
     assert "rel_timestamp" in csv_df.columns
-    assert csv_df["rel_timestamp"].iloc[0] == 0
+    assert csv_df["rel_timestamp"][0] == 0
     assert list(csv_df["rel_timestamp"]) == sorted(csv_df["rel_timestamp"])
 
 
@@ -65,11 +65,11 @@ def test_read_csv_drops_incomplete_rows(tmp_path):
         str(path), "created_at", "account.username", "content_cleaned"
     )
     assert len(csv_df) == 1
-    assert csv_df["account.username"].iloc[0] == "alice"
+    assert csv_df["account.username"][0] == "alice"
 
 
 def test_get_tvec_marks_post_times():
-    df = pd.DataFrame(
+    df = pl.DataFrame(
         {
             "account.username": ["alice", "bob", "alice"],
             "rel_timestamp": [0, 1, 3],
@@ -135,13 +135,48 @@ def test_methods_order():
 
 
 def test_prepare_dataframe_from_datetime():
-    df = pd.DataFrame(
+    df = pl.DataFrame(
         {
             "user_id": ["a", "b"],
-            "timestamp": pd.to_datetime(["2024-01-01 00:00:00", "2024-01-01 00:01:00"]),
+            "timestamp": [datetime(2024, 1, 1, 0, 0, 0), datetime(2024, 1, 1, 0, 1, 0)],
             "message_text": ["x", "y"],
         }
     )
     prepared = analysis.prepare_dataframe(df, "timestamp", "user_id", "message_text")
     assert list(prepared.df["rel_timestamp"]) == [0.0, 60.0]
-    assert np.isclose(prepared.df["rel_timestamp"].iloc[1], 60.0)
+    assert np.isclose(prepared.df["rel_timestamp"][1], 60.0)
+
+
+@pytest.mark.parametrize("time_unit", ["ms", "us", "ns"])
+@pytest.mark.parametrize("time_zone", [None, "UTC", "America/New_York"])
+def test_prepare_dataframe_datetime_units_and_zones(time_unit, time_zone):
+    start = datetime(2024, 1, 1, 0, 0, 0)
+    df = pl.DataFrame(
+        {
+            "user_id": ["a", "b", "c"],
+            "timestamp": [
+                start + timedelta(seconds=90),
+                start,
+                start + timedelta(seconds=30, milliseconds=500),
+            ],
+            "message_text": ["x", "y", "z"],
+        }
+    ).with_columns(
+        pl.col("timestamp").cast(pl.Datetime(time_unit)).dt.replace_time_zone(time_zone)
+    )
+    prepared = analysis.prepare_dataframe(df, "timestamp", "user_id", "message_text")
+    assert prepared.df["user_id"].to_list() == ["b", "c", "a"]
+    assert prepared.df["rel_timestamp"].to_list() == [0.0, 30.5, 90.0]
+
+
+def test_prepare_dataframe_keeps_input_order_for_tied_timestamps():
+    stamp = datetime(2024, 1, 1, 0, 0, 0)
+    df = pl.DataFrame(
+        {
+            "user_id": ["c", "a", "b"],
+            "timestamp": [stamp, stamp, stamp],
+            "message_text": ["x", "y", "z"],
+        }
+    )
+    prepared = analysis.prepare_dataframe(df, "timestamp", "user_id", "message_text")
+    assert prepared.df["user_id"].to_list() == ["c", "a", "b"]

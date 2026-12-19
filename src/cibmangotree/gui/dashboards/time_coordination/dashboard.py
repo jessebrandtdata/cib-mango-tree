@@ -24,7 +24,6 @@ from cibmangotree.analyzers.time_coordination.time_coordination_base.analysis im
     METHOD_LABELS,
 )
 from cibmangotree.analyzers.time_coordination.time_coordination_base.interface import (
-    COL_USER_ID,
     OUTPUT_EDGES,
     OUTPUT_POSTS,
     PARAM_METHOD,
@@ -140,13 +139,9 @@ class TimeCoordinationDashboardPage(BaseDashboardPage):
 
         edges = pl.read_parquet(edges_path)
         posts = pl.read_parquet(posts_path)
-        posts_df = posts.to_pandas()
-        if "rel_timestamp" not in posts_df.columns:
+        if "rel_timestamp" not in posts.columns:
             ui.label("Posts table missing rel_timestamp.").classes(TEXT_NEGATIVE)
             return
-        # Graph nodes and select values are strings; keep join keys aligned.
-        posts_df[COL_USER_ID] = posts_df[COL_USER_ID].astype(str)
-
         self._graph = remember_top_edges(graph_from_edges_df(edges))
 
         method_name = METHOD_LABELS.get(self._method_id, "Time Coordination")

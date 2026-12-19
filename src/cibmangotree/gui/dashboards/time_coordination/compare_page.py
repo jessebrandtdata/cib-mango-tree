@@ -78,11 +78,11 @@ class TimeCoordinationComparePage(BaseDashboardPage):
             t_step = int(params.get(PARAM_T_STEP, 300))
         dt = int(win_size * t_step)
 
-        posts = pl.read_parquet(posts_path).to_pandas()
+        posts = pl.read_parquet(posts_path)
         if "rel_timestamp" not in posts.columns:
             ui.label("Posts table missing rel_timestamp.").classes(TEXT_NEGATIVE)
             return
-        posts[COL_USER_ID] = posts[COL_USER_ID].astype(str)
+        posts = posts.with_columns(pl.col(COL_USER_ID).cast(pl.String))
 
         ui.label(f"{user0}  ↔  {user1}").classes(TEXT_H5)
         meta = ui.label("").classes(TEXT_CAPTION_MUTED)

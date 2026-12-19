@@ -3,11 +3,10 @@ import os
 import re
 import shutil
 from datetime import datetime
-from typing import Callable, Iterable, Literal, Optional
+from typing import Callable, Literal, Optional
 
 import platformdirs
 import polars as pl
-import pyarrow.parquet as pq
 from filelock import FileLock
 from pydantic import BaseModel
 from tinydb import Query, TinyDB
@@ -302,36 +301,25 @@ class Storage:
         export_chunk_size: Optional[int] = None,
         denormalize_source_path: Optional[str] = None,
     ):
-        with pq.ParquetFile(input_path) as reader:
-            num_chunks = (
-                math.ceil(reader.metadata.num_rows / export_chunk_size)
-                if export_chunk_size
-                else 1
-            )
+        source = pl.scan_parquet(input_path)
+        num_rows = source.select(pl.len()).collect().item()
+        num_chunks = math.ceil(num_rows / export_chunk_size) if export_chunk_size else 1
 
         if num_chunks == 1:
-            df = self._denormalize(
-                pl.scan_parquet(input_path), spec, denormalize_source_path
-            )
+            df = self._denormalize(source, spec, denormalize_source_path)
             self._save_output(output_path, spec.transform_output(df), extension)
             return f"{output_path}.{extension}"
 
-        with pq.ParquetFile(input_path) as reader:
-            get_batches = (
-                df
-                for batch in reader.iter_batches()
-                if (df := pl.from_arrow(batch)) is not None
-            )
-            for chunk_id, chunk in enumerate(
-                collect_dataframe_chunks(get_batches, export_chunk_size)
-            ):
-                chunk = self._denormalize(
-                    chunk.lazy(), spec, denormalize_source_path
-                ).collect()
-                chunk = spec.transform_output(chunk)
-                self._save_output(f"{output_path}_{chunk_id}", chunk, extension)
-                yield chunk_id / num_chunks
-            return f"{output_path}_[*].{extension}"
+        for chunk_id in range(num_chunks):
+            chunk = self._denormalize(
+                source.slice(chunk_id * export_chunk_size, export_chunk_size),
+                spec,
+                denormalize_source_path,
+            ).collect()
+            chunk = spec.transform_output(chunk)
+            self._save_output(f"{output_path}_{chunk_id}", chunk, extension)
+            yield chunk_id / num_chunks
+        return f"{output_path}_[*].{extension}"
 
     def list_project_analyses(self, project_id: str):
         with self._lock_database():
@@ -543,30 +531,3 @@ class Storage:
             if validator(candidate):
                 return candidate
             i += 1
-
-
-def collect_dataframe_chunks(
-    input: Iterable[pl.DataFrame], size_threshold: int
-) -> Iterable[pl.DataFrame]:
-    output_buffer = []
-    size = 0
-    for df in input:
-        while True:
-            available_space = size_threshold - size
-            slice = df.head(available_space)
-            output_buffer.append(slice)
-            size = size + slice.height
-            remaining_space = available_space - slice.height
-
-            if remaining_space == 0:
-                yield pl.concat(output_buffer)
-                output_buffer = []
-                size = 0
-
-            if slice.height == df.height:
-                break
-            else:
-                df = df.tail(-available_space)
-
-    if output_buffer:
-        yield pl.concat(output_buffer)

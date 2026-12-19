@@ -93,6 +93,83 @@ def test_ngram_stats():
     )
 
 
+def test_ngram_full_report_written_one_slice_at_a_time(monkeypatch, tmp_path):
+    """Many small slices must produce the same report as one slice."""
+    import importlib
+
+    from cibmangotree.testing.context import TestSecondaryAnalyzerContext
+
+    stats_module = importlib.import_module(main.__module__)
+    monkeypatch.setattr(stats_module, "REPORT_ROWS_PER_SLICE", 1)
+
+    out_dir = tmp_path / "out"
+    (tmp_path / "tmp").mkdir()
+    context = TestSecondaryAnalyzerContext(
+        temp_dir=str(tmp_path / "tmp"),
+        primary_param_values={},
+        primary_output_parquet_paths={
+            output_id: str(Path(test_data_dir, output_id + ".parquet"))
+            for output_id in (OUTPUT_MESSAGE_NGRAMS, OUTPUT_NGRAM_DEFS, OUTPUT_MESSAGE)
+        },
+        output_parquet_root_path=str(out_dir),
+    )
+    context.prepare()
+
+    summary = pl.read_parquet(Path(test_data_dir, OUTPUT_NGRAM_STATS + ".parquet"))
+    assert len(stats_module._report_slice_row_counts(summary)) > 1
+
+    main(context)
+
+    actual = pl.read_parquet(context.output_path(OUTPUT_NGRAM_FULL))
+    expected = pl.read_parquet(Path(test_data_dir, OUTPUT_NGRAM_FULL + ".parquet"))
+    assert actual.schema == expected.schema
+    assert actual.equals(expected)
+
+
+def test_ngram_full_report_is_empty_with_schema_when_nothing_repeats(tmp_path):
+    """With no repeated n-gram the report still exists, with its columns."""
+    from datetime import datetime
+
+    from cibmangotree.testing.context import TestSecondaryAnalyzerContext
+
+    frames = {
+        OUTPUT_MESSAGE: pl.DataFrame(
+            {
+                "message_surrogate_id": [1, 2],
+                "message_text": ["a b c", "d e f"],
+                "user_id": ["u", "v"],
+                "timestamp": [datetime(2025, 1, 1), datetime(2025, 1, 2)],
+            }
+        ),
+        OUTPUT_NGRAM_DEFS: pl.DataFrame(
+            {"ngram_id": [1, 2], "words": ["a b c", "d e f"], "n": [3, 3]},
+            schema_overrides={"n": pl.UInt32},
+        ),
+        OUTPUT_MESSAGE_NGRAMS: pl.DataFrame(
+            {"message_surrogate_id": [1, 2], "ngram_id": [1, 2]}
+        ),
+    }
+    paths = {}
+    for output_id, frame in frames.items():
+        paths[output_id] = str(tmp_path / f"{output_id}.parquet")
+        frame.write_parquet(paths[output_id])
+    (tmp_path / "tmp").mkdir()
+    context = TestSecondaryAnalyzerContext(
+        temp_dir=str(tmp_path / "tmp"),
+        primary_param_values={},
+        primary_output_parquet_paths=paths,
+        output_parquet_root_path=str(tmp_path / "out"),
+    )
+    context.prepare()
+
+    main(context)
+
+    actual = pl.read_parquet(context.output_path(OUTPUT_NGRAM_FULL))
+    expected = pl.read_parquet(Path(test_data_dir, OUTPUT_NGRAM_FULL + ".parquet"))
+    assert actual.height == 0
+    assert actual.schema == expected.schema
+
+
 def test_ngram_full_omits_message_text():
     """The full report must not carry post text; it is re-joined on export."""
     df = pl.read_parquet(Path(test_data_dir, OUTPUT_NGRAM_FULL + ".parquet"))

@@ -24,7 +24,8 @@ dependencies = [
     "python-dateutil>=2.9",
     # TODO: Remove once nicegui updates aiohttp transitive dep (CVE-2026-34993, CVE-2026-47265)
     "aiohttp>=3.14.4",
-    # TODO: add alternative GTK dependencies
+    # Linux source installs get a Qt window, which needs no system packages.
+    # The release bundle uses GTK instead: see the linux-gtk group below.
     "pyqt6>=6.11.0 ; sys_platform == 'linux'",
     "qtpy>=2.4.3 ; sys_platform == 'linux'",
     "pyqt6-webengine>=6.11.0 ; sys_platform == 'linux'",
@@ -47,6 +48,12 @@ docs = [
     "zensical",
     "mkdocstrings-python",
     "griffe-pydantic",
+]
+# Linux release bundle: GTK/WebKit window instead of Qt WebEngine. PyGObject is
+# built from source and needs system packages (see build_gui.yml), so it is
+# kept out of the default install. The version follows pywebview's gtk extra.
+linux-gtk = [
+    "pygobject==3.50.0 ; sys_platform == 'linux'",
 ]
 
 [tool.setuptools.packages.find]

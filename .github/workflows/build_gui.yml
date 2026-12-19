@@ -66,21 +66,22 @@ jobs:
             artifact_name: CIBMangoTree_debian
             os: ubuntu-24.04
             container: debian:bookworm
-            # Shared libs so PyInstaller can resolve/collect Qt plugins + WebEngine.
+            # The Linux window is GTK 3 + WebKitGTK through PyGObject (the
+            # linux-gtk dependency group). PyGObject and pycairo are compiled
+            # here, which needs a C compiler and the introspection and cairo
+            # headers. gir1.2-gtk-3.0 and gir1.2-webkit2-4.1 are what the app
+            # needs at run time: pyinstaller.spec reads them to know which
+            # libraries to leave out of the bundle, and --noop loads them.
             setup_command: |
               export DEBIAN_FRONTEND=noninteractive
               if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
               $SUDO apt-get update
               $SUDO apt-get install -y --no-install-recommends \
                 binutils zip curl ca-certificates git \
-                libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 \
-                libxcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
-                libxcb-keysyms1 libxcb-render0 libxcb-render-util0 \
-                libxcb-shape0 libxcb-shm0 libxcb-xfixes0 libxcb-xinerama0 \
-                libxcb-randr0 libfontconfig1 libdbus-1-3 \
-                libnss3 libnspr4 libxcomposite1 libxdamage1 \
-                libxrandr2 libxtst6 libasound2 libglib2.0-0 \
-                libx11-6 libxext6 libxrender1 libxi6
+                gcc libc6-dev pkg-config \
+                libgirepository1.0-dev libcairo2-dev \
+                gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+            sync_args: --group linux-gtk
             list_command: ls -ll dist
             check_command: dist/CIBMangoTree/CIBMangoTree --noop
 
@@ -119,7 +120,7 @@ jobs:
         run: uv python install
 
       - name: Install dependencies
-        run: uv sync --locked --no-dev
+        run: uv sync --locked --no-dev ${{ matrix.sync_args }}
 
       - name: Create macOS keychain
         id: keychain
@@ -162,7 +163,7 @@ jobs:
       - name: Build the executable
         env:
           APPLE_APP_CERT_ID: "${{ inputs.is_release && secrets.APPLE_APP_CERT_ID || '' }}"
-        run: uv run pyinstaller pyinstaller.spec
+        run: uv run ${{ matrix.sync_args }} pyinstaller pyinstaller.spec
 
       - name: Verify build output
         shell: bash
@@ -170,27 +171,28 @@ jobs:
           ls -lah dist/
           echo "Looking for: CIBMangoTree"
 
-      - name: Verify Linux Qt bundle pieces
+      # The bundle must carry PyGObject and none of GTK, WebKitGTK or Qt: those
+      # come from the user's system (see pyinstaller.spec).
+      - name: Verify Linux GTK bundle pieces
         if: runner.os == 'Linux'
         shell: bash
         run: |
           root="dist/CIBMangoTree/_internal"
-          plugin="$root/PyQt6/Qt6/plugins/platforms/libqxcb.so"
-          webengine="$(find "$root" -name QtWebEngineProcess -type f | head -1)"
-          missing=0
-          if [ ! -f "$plugin" ]; then
-            echo "Missing Qt xcb plugin: $plugin"
-            missing=1
+          failed=0
+          if ls "$root"/gi/_gi.*.so >/dev/null 2>&1; then
+            echo "Found PyGObject: $(ls "$root"/gi/_gi.*.so)"
           else
-            echo "Found $plugin"
+            echo "Missing PyGObject (gi/_gi.*.so) under $root"
+            failed=1
           fi
-          if [ -z "$webengine" ]; then
-            echo "Missing QtWebEngineProcess under $root"
-            missing=1
-          else
-            echo "Found $webengine"
+          unwanted="$(find "$root" \( -name 'libgtk-3*' -o -name 'libwebkit2gtk*' \
+            -o -name 'libglib-2.0*' -o -name 'PyQt6' -o -name 'gi_typelibs' \) | head -20)"
+          if [ -n "$unwanted" ]; then
+            echo "These belong to the system and must not be bundled:"
+            echo "$unwanted"
+            failed=1
           fi
-          exit "$missing"
+          exit "$failed"
 
       - name: Test executable with --noop
         run: ${{ matrix.check_command }}

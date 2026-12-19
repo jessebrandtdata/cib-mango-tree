@@ -152,6 +152,15 @@ uv run pyinstaller pyinstaller.spec
 
 Output is under `dist/` (`cibmangotree.app`, `cibmangotree.exe`, or a Linux binary depending on platform). `pyinstaller` comes from the `dev` dependency group.
 
+On Linux the packaged app uses a GTK window (the `linux-gtk` dependency group) and takes GTK 3 and WebKitGTK from the system instead of bundling them. Install the build packages first (Debian/Ubuntu names), then build with the group:
+
+```bash
+sudo apt install gcc pkg-config libgirepository1.0-dev libcairo2-dev gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+uv run --group linux-gtk pyinstaller pyinstaller.spec
+```
+
+A machine that runs the packaged app needs `gir1.2-gtk-3.0` and `gir1.2-webkit2-4.1`.
+
 ## Troubleshooting
 
 ### Dependency install fails (often PyArrow)

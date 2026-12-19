@@ -357,7 +357,9 @@ jobs:
             echo "artifact_path=dist/${{matrix.artifact_name}}.zip" >> $GITHUB_ENV
           elif [ "${{ runner.os }}" = "Linux" ]; then
             chmod +x dist/CIBMangoTree/CIBMangoTree
-            (cd dist && zip -r "${{matrix.artifact_name}}.zip" CIBMangoTree)
+            # -y keeps the bundle's symlinks as links. Without it zip stores a
+            # full copy of every linked library, about 200 MB of duplicates.
+            (cd dist && zip -r -y "${{matrix.artifact_name}}.zip" CIBMangoTree)
             echo "artifact_path=dist/${{matrix.artifact_name}}.zip" >> $GITHUB_ENV
           else
             echo "Unsupported runner OS: ${{ runner.os }}"

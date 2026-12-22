@@ -84,7 +84,11 @@ EOF
   git -C "$repo" worktree remove --force "$tree"
 done
 
+# -P values are YAML scalars: quote each ref so one like the short SHA 12e4567 stays a string.
+yaml_quote() { local value=${1//\'/\'\'}; printf "'%s'" "$value"; }
+also_refs="${extra_refs[*]+${extra_refs[*]}}"
 python3 "$here/vendor/miniqmd.py" render "$here/STUDY.qmd" -o "$here/STUDY.md" --strict \
-  -P "before:$before_ref" -P "after:$after_ref" ${extra_refs[@]+-P "also:${extra_refs[*]}"}
+  -P "before:$(yaml_quote "$before_ref")" -P "after:$(yaml_quote "$after_ref")" \
+  ${also_refs:+-P "also:$(yaml_quote "$also_refs")"}
 [ -n "${STUDY_WORK:-}" ] || rm -r "$work"
 echo "wrote $here/STUDY.md"

@@ -79,11 +79,11 @@ def main(context: PrimaryAnalyzerContext) -> None:
         df_in = input_reader.preprocess(pl.read_parquet(input_reader.parquet_path))
         read_progress.update(1.0)
 
-    pdf = df_in.select([COL_USER_ID, COL_TIMESTAMP, COL_MESSAGE_TEXT]).to_pandas()
+    df_mapped = df_in.select([COL_USER_ID, COL_TIMESTAMP, COL_MESSAGE_TEXT])
 
     with context.progress("Preparing timestamps") as prep_progress:
         prepared = prepare_dataframe(
-            pdf,
+            df_mapped,
             time_col_name=COL_TIMESTAMP,
             user_col_name=COL_USER_ID,
             content_col_name=COL_MESSAGE_TEXT,
@@ -91,8 +91,8 @@ def main(context: PrimaryAnalyzerContext) -> None:
         )
         prep_progress.finish()
 
-    posts = pl.from_pandas(
-        prepared.df[[COL_USER_ID, COL_TIMESTAMP, COL_MESSAGE_TEXT, "rel_timestamp"]]
+    posts = prepared.df.select(
+        [COL_USER_ID, COL_TIMESTAMP, COL_MESSAGE_TEXT, "rel_timestamp"]
     ).rename({"rel_timestamp": COL_REL_TIMESTAMP})
     posts.write_parquet(context.output(OUTPUT_POSTS).parquet_path)
 

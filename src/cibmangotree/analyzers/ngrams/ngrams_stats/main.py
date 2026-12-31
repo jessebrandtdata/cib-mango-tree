@@ -1,6 +1,5 @@
 import polars as pl
-import pyarrow as pa
-import pyarrow.parquet as pq
+from polars.io.plugins import register_io_source
 
 from cibmangotree.analyzer_interface.context import SecondaryAnalyzerContext
 
@@ -200,35 +199,30 @@ def main(context: SecondaryAnalyzerContext):
         df_ngram_summary = _create_summary_table(df_ngrams, df_ngram_stats)
         df_ngram_summary.write_parquet(context.output(OUTPUT_NGRAM_STATS).parquet_path)
 
-    df_messages_schema = df_messages.to_arrow().schema
-    df_message_ngrams_schema = df_message_ngrams.to_arrow().schema
-    df_ngram_summary_schema = df_ngram_summary.to_arrow().schema
+    report_schema = pl.Schema(
+        {
+            COL_NGRAM_ID: df_message_ngrams.schema[COL_NGRAM_ID],
+            COL_NGRAM_LENGTH: df_ngram_summary.schema[COL_NGRAM_LENGTH],
+            COL_NGRAM_WORDS: df_ngram_summary.schema[COL_NGRAM_WORDS],
+            COL_NGRAM_TOTAL_REPS: df_ngram_summary.schema[COL_NGRAM_TOTAL_REPS],
+            COL_NGRAM_DISTINCT_POSTER_COUNT: df_ngram_summary.schema[
+                COL_NGRAM_DISTINCT_POSTER_COUNT
+            ],
+            COL_AUTHOR_ID: df_messages.schema[COL_AUTHOR_ID],
+            COL_NGRAM_REPS_PER_USER: pl.Int32,
+            COL_MESSAGE_SURROGATE_ID: df_messages.schema[COL_MESSAGE_SURROGATE_ID],
+            # message_text omitted on purpose and re-joined on export
+            COL_MESSAGE_TIMESTAMP: df_messages.schema[COL_MESSAGE_TIMESTAMP],
+        }
+    )
 
     report_slice_row_counts = _report_slice_row_counts(df_ngram_summary)
 
     with context.progress("Writing full report") as reporter:
-        with pq.ParquetWriter(
-            context.output(OUTPUT_NGRAM_FULL).parquet_path,
-            schema=pa.schema(
-                [
-                    df_message_ngrams_schema.field(COL_NGRAM_ID),
-                    df_ngram_summary_schema.field(COL_NGRAM_LENGTH),
-                    df_ngram_summary_schema.field(COL_NGRAM_WORDS),
-                    df_ngram_summary_schema.field(COL_NGRAM_TOTAL_REPS),
-                    df_ngram_summary_schema.field(COL_NGRAM_DISTINCT_POSTER_COUNT),
-                    df_messages_schema.field(COL_AUTHOR_ID),
-                    pa.field(COL_NGRAM_REPS_PER_USER, pa.int32()),
-                    df_messages_schema.field(COL_MESSAGE_SURROGATE_ID),
-                    # message_text omitted on purpose and re-joined on export
-                    df_messages_schema.field(COL_MESSAGE_TIMESTAMP),
-                ]
-            ),
-            # unlike polars, which defaults to zstd, pyarrow defaults to snappy,
-            # which isn't as effective at compression, switching it on manually,
-            # since this is the largest file we produce and benefits from
-            # superior compression
-            compression="zstd",
-        ) as writer:
+
+        def report_slices(with_columns, predicate, n_rows, batch_size):
+            """Yield the report one slice at a time, so the parquet sink below
+            writes each slice before the next one is built."""
             report_total_processed = 0
             for slice_height in report_slice_row_counts:
                 df_ngram_summary_slice = df_ngram_summary.slice(
@@ -244,6 +238,16 @@ def main(context: SecondaryAnalyzerContext):
                 df_output = _create_full_report_slice(
                     df_ngram_summary_slice, df_message_ngrams, df_messages
                 )
+                if predicate is not None:
+                    df_output = df_output.filter(predicate)
+                if with_columns is not None:
+                    df_output = df_output.select(with_columns)
 
-                writer.write_table(df_output.to_arrow())
+                yield df_output
                 reporter.update(report_total_processed / df_ngram_summary.height)
+
+        # zstd: this is the largest file we produce and benefits from
+        # superior compression
+        register_io_source(report_slices, schema=report_schema).sink_parquet(
+            context.output(OUTPUT_NGRAM_FULL).parquet_path, compression="zstd"
+        )

@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 import networkx as nx
 import numpy as np
-import pandas as pd
+import polars as pl
 from dateutil import parser
 
 DEFAULT_MIN_POSTS = 20
@@ -40,40 +40,44 @@ class DatasetSpec(NamedTuple):
 class PreparedData(NamedTuple):
     """In-memory posts already sorted with ``rel_timestamp`` (mapped analyzer input)."""
 
-    df: pd.DataFrame
+    df: pl.DataFrame
     time_col_name: str
     user_col_name: str
     content_col_name: str
 
 
+_TICKS_PER_SECOND = {"ms": 1e3, "us": 1e6, "ns": 1e9}
+
+
+def _unix_seconds(series: pl.Series) -> np.ndarray:
+    """Datetime column as unix seconds, to the microsecond.
+
+    Naive values are read as UTC; zoned values keep their instant.
+    """
+    unit = series.dtype.time_unit
+    ticks = series.dt.epoch(unit).to_list()
+    per_second = _TICKS_PER_SECOND[unit]
+    return np.array([round(t / per_second, 6) for t in ticks], dtype=float)
+
+
 def prepare_dataframe(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     time_col_name: str,
     user_col_name: str,
     content_col_name: str,
     progress=None,
 ) -> PreparedData:
     """Drop incomplete rows, add ``rel_timestamp``, sort — same prep as ``read_csv``."""
-    csv_df = df.dropna(subset=[user_col_name, time_col_name, content_col_name]).copy()
+    csv_df = df.drop_nulls(subset=[user_col_name, time_col_name, content_col_name])
     series = csv_df[time_col_name]
-    n_rows = len(csv_df)
+    n_rows = csv_df.height
     time_data: list[float] = []
 
-    if pd.api.types.is_datetime64_any_dtype(series):
+    if isinstance(series.dtype, pl.Datetime):
         # Normalize any datetime resolution to unix seconds.
-        values = (
-            pd.to_datetime(series, utc=True)
-            .map(lambda t: t.timestamp())
-            .to_numpy(dtype=float)
-        )
-        for i, ts in enumerate(values):
-            time_data.append(float(ts))
-            if (
-                progress is not None
-                and n_rows
-                and (i % READ_PROGRESS_EVERY == 0 or i + 1 == n_rows)
-            ):
-                progress.value = (i + 1) / n_rows
+        time_data = _unix_seconds(series).tolist()
+        if progress is not None and n_rows:
+            progress.value = 1.0
     else:
         for i, row in enumerate(series):
             if hasattr(row, "timestamp"):
@@ -89,8 +93,9 @@ def prepare_dataframe(
                 progress.value = (i + 1) / n_rows
 
     time_arr = np.array(time_data)
-    csv_df["rel_timestamp"] = time_arr - np.min(time_arr)
-    csv_df = csv_df.sort_values("rel_timestamp")
+    csv_df = csv_df.with_columns(
+        pl.Series("rel_timestamp", time_arr - np.min(time_arr), dtype=pl.Float64)
+    ).sort("rel_timestamp", maintain_order=True)
     return PreparedData(
         df=csv_df,
         time_col_name=time_col_name,
@@ -100,17 +105,13 @@ def prepare_dataframe(
 
 
 def read_csv(csv_name, time_col_name, user_col_name, content_col_name, progress=None):
-    raw = pd.read_csv(csv_name)
+    raw = pl.read_csv(csv_name, infer_schema_length=None)
     prepared = prepare_dataframe(
         raw, time_col_name, user_col_name, content_col_name, progress=progress
     )
     series = prepared.df[time_col_name]
-    if pd.api.types.is_datetime64_any_dtype(series):
-        abs_times = (
-            pd.to_datetime(series, utc=True)
-            .map(lambda t: t.timestamp())
-            .to_numpy(dtype=float)
-        )
+    if isinstance(series.dtype, pl.Datetime):
+        abs_times = _unix_seconds(series)
     else:
         abs_times = np.array(
             [
@@ -170,7 +171,7 @@ def ado_window(data_set, managed_progress_value, win_size=2, t_step=60, phase=No
     A = nx.Graph()
     dt = int(win_size * t_step)
     times = csv_df["rel_timestamp"].to_numpy()
-    users = csv_df[user_col_name].to_numpy()
+    users = csv_df[user_col_name].to_list()
     n_posts = len(times)
     in_window: dict = {}
     left = 0
@@ -222,11 +223,11 @@ def sliding_window(data_set, managed_progress_value, win_size=2, t_step=60, phas
                 managed_progress_value.value = (iwin + 1) / last_step
             start = iwin * t_step
             stop = start + dt
-            data = csv_df[
-                (csv_df["rel_timestamp"] >= start) & (csv_df["rel_timestamp"] <= stop)
-            ]
-            num_posts = data.shape[0]
-            win_users = np.unique(data[user_col_name])
+            data = csv_df.filter(
+                (pl.col("rel_timestamp") >= start) & (pl.col("rel_timestamp") <= stop)
+            )
+            num_posts = data.height
+            win_users = data[user_col_name].unique().sort().to_list()
 
             for ii in range(len(win_users)):
                 iuser = win_users[ii]
@@ -252,10 +253,10 @@ def get_user_tvec(
 
 def content_for_user(user, df, user_col_name, content_col_name, time_col_name):
     """Extract post text + timestamps for one user from an already-loaded frame."""
-    user_rows = df[df[user_col_name] == user]
+    user_rows = df.filter(pl.col(user_col_name) == user)
     return (
-        user_rows[content_col_name].to_numpy(),
-        user_rows[time_col_name].to_numpy(),
+        user_rows[content_col_name].to_list(),
+        user_rows[time_col_name].to_list(),
     )
 
 
@@ -292,18 +293,18 @@ def overlapping_content_for_users(
 
     Returns a list of (user, content, display_time) sorted by relative timestamp.
     """
-    rows0 = df[df[user_col_name] == user0]
-    rows1 = df[df[user_col_name] == user1]
-    rel0 = rows0["rel_timestamp"].to_numpy(dtype=float)
-    rel1 = rows1["rel_timestamp"].to_numpy(dtype=float)
+    rows0 = df.filter(pl.col(user_col_name) == user0)
+    rows1 = df.filter(pl.col(user_col_name) == user1)
+    rel0 = rows0["rel_timestamp"].to_numpy().astype(float)
+    rel1 = rows1["rel_timestamp"].to_numpy().astype(float)
     mask0 = _mask_within_dt(rel0, rel1, dt)
     mask1 = _mask_within_dt(rel1, rel0, dt)
 
     items: list[tuple] = []
     for keep, content, stamp, rel in zip(
         mask0,
-        rows0[content_col_name].to_numpy(),
-        rows0[time_col_name].to_numpy(),
+        rows0[content_col_name].to_list(),
+        rows0[time_col_name].to_list(),
         rel0,
         strict=True,
     ):
@@ -311,8 +312,8 @@ def overlapping_content_for_users(
             items.append((user0, content, stamp, rel))
     for keep, content, stamp, rel in zip(
         mask1,
-        rows1[content_col_name].to_numpy(),
-        rows1[time_col_name].to_numpy(),
+        rows1[content_col_name].to_list(),
+        rows1[time_col_name].to_list(),
         rel1,
         strict=True,
     ):
@@ -339,9 +340,11 @@ def get_tvec(user, df, user_col_name, t_step=1):
     ``t_step`` seconds. ``time_overlap`` matches this binning in
     ``_activity_matrix`` and does not build this per-second vector per account.
     """
-    post_times = df[df[user_col_name] == user]["rel_timestamp"].to_numpy(dtype=int)
+    post_times = (
+        df.filter(pl.col(user_col_name) == user)["rel_timestamp"].to_numpy().astype(int)
+    )
     num_posts = len(post_times)
-    t_end = int(np.max(df["rel_timestamp"])) + 1
+    t_end = int(df["rel_timestamp"].max()) + 1
     tvec = np.zeros(t_end)
     tvec[post_times] = 1
     if t_step > 1:
@@ -370,19 +373,22 @@ def _moving_sum_same(values: np.ndarray, window: int) -> np.ndarray:
 
 def _activity_matrix(df, user_col_name, t_step, min_posts):
     """Binned timelines for accounts with more than min_posts posts."""
-    if df.empty:
+    if df.is_empty():
         return [], np.empty((0, 0)), np.empty(0)
     step = max(1, int(t_step))
-    t_end = int(np.max(df["rel_timestamp"])) + 1
+    t_end = int(df["rel_timestamp"].max()) + 1
     n_bins = t_end if step == 1 else int(np.ceil(t_end / step))
-    counts = df.groupby(user_col_name, sort=True).size()
-    kept = counts[counts > min_posts]
-    grouped = df.groupby(user_col_name, sort=True)["rel_timestamp"]
+    kept = (
+        df.group_by(user_col_name)
+        .agg(pl.len().alias("num_posts"), pl.col("rel_timestamp"))
+        .filter(pl.col("num_posts") > min_posts)
+        .sort(user_col_name)
+    )
     names = []
     rows = []
     posts = []
-    for user, num_posts in kept.items():
-        seconds = np.unique(grouped.get_group(user).to_numpy(dtype=int))
+    for user, num_posts, rel_timestamps in kept.iter_rows():
+        seconds = np.unique(np.asarray(rel_timestamps, dtype=float).astype(int))
         if step == 1:
             timeline = np.zeros(n_bins)
             timeline[seconds] = 1.0
